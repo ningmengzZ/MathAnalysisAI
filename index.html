@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>数学分析AI问答系统</title>
+<!-- MathJax 3 官方CDN -->
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,SimHei,sans-serif;}
+body{background:#f3f4f6;padding:20px;line-height:1.7;}
+.container{max-width:900px;margin:0 auto;}
+.title-box{text-align:center;margin-bottom:25px;}
+h1{color:#1d4ed8;font-size:28px;margin-bottom:8px;}
+.desc{color:#666;font-size:15px;}
+.panel{background:#fff;border-radius:12px;box-shadow:0 2px 10px #00000012;padding:24px;margin-bottom:20px;}
+label{display:block;font-weight:500;color:#222;margin-bottom:10px;font-size:16px;}
+#question{width:100%;min-height:130px;border:1px solid #d1d5db;border-radius:8px;padding:12px;font-size:15px;resize:vertical;outline:none;transition:0.2s;}
+#question:focus{border-color:#3b82f6;box-shadow:0 0 0 3px rgba(59,130,246,0.2);}
+#submit{margin-top:14px;background:#2563eb;color:#fff;border:none;padding:11px 26px;border-radius:8px;font-size:15px;cursor:pointer;transition:0.2s;}
+#submit:disabled{background:#94a3b8;cursor:not-allowed;}
+#submit:hover:not(:disabled){background:#1d4ed8;}
+.loading{margin-top:12px;color:#f59e0b;display:none;}
+#answerWrap{display:none;margin-top:15px;}
+.ans-title{font-size:17px;font-weight:bold;margin-bottom:12px;color:#1f2937;}
+#answer{white-space:pre-wrap;color:#333;font-size:15px;}
+.key-input{width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;margin-bottom:12px;}
+.error-text{color:#dc2626;margin-top:8px;}
+</style>
+<script>
+// MathJax全局配置，禁止自动立即排版
+window.MathJax = {
+  tex: {
+    inlineMath: [['$','$'], ['\\(','\\)']],
+    displayMath: [['$$','$$']],
+    processEscapes: true
+  },
+  startup: {
+    typeset: false
+  }
+};
+</script>
+</head>
+<body>
+<div class="container">
+  <div class="title-box">
+    <h1>📐 数学分析AI问答系统</h1>
+    <div class="desc">任意极限、导数、积分、级数、多元微积分AI自动详细解题</div>
+  </div>
+
+  <div class="panel">
+    <label>填写你的 DeepSeek API Key</label>
+    <input class="key-input" id="apikey" placeholder="sk-xxxxxxxxxxxxxxxx">
+    <label>输入你的数学分析题目（支持LaTeX公式写法）</label>
+    <textarea id="question" placeholder="示例：求极限 lim(x→0) (sinx-x)/x³"></textarea>
+    <button id="submit">AI 开始解题</button>
+    <div class="loading" id="loadingTip">AI正在严谨推导解答，请稍候……</div>
+  </div>
+
+  <div class="panel" id="answerWrap">
+    <div class="ans-title">📝 AI详细解答过程</div>
+    <div id="answer"></div>
+  </div>
+</div>
+
+<script>
+// 系统提示词：限定只做数学分析答疑
+const SYSTEM_PROMPT = `你是一名专业本科数学分析授课教师，只解答数学分析相关习题，范围包含：
+实数理论、数列与函数极限、函数连续性、一元导数与微分、微分中值定理、泰勒公式、
+不定积分、定积分、变限积分、反常积分、数项级数、函数项级数、幂级数、傅里叶级数、
+多元函数偏导数、全微分、隐函数定理、多元极值、二重三重积分、一二型曲线曲面积分、格林公式、高斯公式、斯托克斯公式、实数完备性六大定理。
+答题要求：
+1. 步骤严谨完整，符合大学数分作业考试书写规范；
+2. 关键步骤注明使用定理名称；
+3. 所有数学公式统一使用标准LaTeX格式包裹 $...$ 或 $$...$$，方便前端渲染；
+4. 非数学分析题目礼貌拒绝作答；
+5. 题目条件残缺时主动指出缺少条件；
+6. 不要多余闲聊，只输出解题过程。`;
+
+const submitBtn = document.getElementById('submit');
+const inputBox = document.getElementById('question');
+const answerWrap = document.getElementById('answerWrap');
+const answerBox = document.getElementById('answer');
+const loadingTip = document.getElementById('loadingTip');
+const keyInput = document.getElementById('apikey');
+
+// 安全公式排版函数（兼容MathJax3）
+function renderFormula() {
+  if (typeof MathJax !== 'undefined' && MathJax.typesetPromise) {
+    MathJax.typesetPromise().catch(err=>{
+      console.log("公式渲染提示：",err);
+    });
+  }
+}
+
+submitBtn.onclick = async function(){
+  const q = inputBox.value.trim();
+  const apiKey = keyInput.value.trim();
+  if(!apiKey){
+    alert("请先填写你的 DeepSeek API Key");
+    return;
+  }
+  if(!q){
+    alert("请输入数学分析题目");
+    return;
+  }
+
+  submitBtn.disabled = true;
+  loadingTip.style.display = "block";
+  answerWrap.style.display = "none";
+
+  const params = {
+    model:"deepseek-chat",
+    messages:[
+      {role:"system",content:SYSTEM_PROMPT},
+      {role:"user",content:`数学分析题目：${q}`}
+    ],
+    temperature:0.2
+  };
+
+  try{
+    const res = await fetch("/api/chat",{
+      method:"POST",
+      headers:{
+        "Content-Type":"application/json"
+      },
+      body:JSON.stringify({
+        api_key: apiKey,
+        params: params
+      })
+    });
+
+    const data = await res.json();
+    if(data.error){
+      answerBox.innerText = `调用出错：${data.error}`;
+    }else if(data.choices && data.choices.length>0){
+      const reply = data.choices[0].message.content;
+      answerBox.innerText = reply;
+      answerWrap.style.display = "block";
+      // 渲染LaTeX公式
+      renderFormula();
+    }else{
+      answerBox.innerText = "接口返回异常，请检查密钥或账号额度";
+      answerWrap.style.display = "block";
+    }
+  }catch(err){
+    answerBox.innerText = `网络连接异常：${err.message}\n确认代理CMD窗口是否保持开启运行`;
+    answerWrap.style.display = "block";
+  }finally{
+    loadingTip.style.display = "none";
+    submitBtn.disabled = false;
+  }
+}
+</script>
+</body>
+</html>
